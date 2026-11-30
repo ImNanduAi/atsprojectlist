@@ -1,4 +1,4 @@
-import { COMPANY, SHORT, TAGLINE } from '@/lib/brand';
+import { COMPANY, COMPANY_URL, SHORT, TAGLINE } from '@/lib/brand';
 
 export default function Footer() {
   return (
@@ -11,6 +11,7 @@ export default function Footer() {
         </div>
       </div>
       <div className="foot-meta">
+        <a href={COMPANY_URL} target="_blank" rel="noopener noreferrer" className="foot-link">{COMPANY_URL.replace(/^https?:\/\//, '').replace(/\/$/, '')} ↗</a>
         <span>{SHORT} project portfolio</span>
         <span>&copy; {new Date().getFullYear()} {COMPANY}</span>
       </div>

@@ -22,6 +22,41 @@ async function api(url, method, body) {
   return j;
 }
 
+// Drag and drop ordering. `serverIds` is the saved order; the list reorders instantly while dragging and is saved when dropped.
+function useSortable(serverIds, save) {
+  const [ids, setIds] = useState(serverIds);
+  const [dragging, setDragging] = useState(null);
+  const drag = useRef(null), busy = useRef(false), latest = useRef(ids), saved = useRef(serverIds.join(','));
+  latest.current = ids;
+  const key = serverIds.join(',');
+  useEffect(() => { if (!drag.current && !busy.current) { setIds(serverIds); saved.current = key; } }, [key]); // eslint-disable-line
+  const props = (id) => ({
+    draggable: true,
+    onDragStart: (e) => { drag.current = id; setDragging(id); e.dataTransfer.effectAllowed = 'move'; e.dataTransfer.setData('text/plain', id); },
+    onDragOver: (e) => {
+      if (!drag.current) return;
+      e.preventDefault();
+      if (drag.current === id) return;
+      setIds((cur) => {
+        const from = cur.indexOf(drag.current), to = cur.indexOf(id);
+        if (from < 0 || to < 0) return cur;
+        const a = cur.filter((x) => x !== drag.current);
+        a.splice(a.indexOf(id) + (from < to ? 1 : 0), 0, drag.current);
+        return a;
+      });
+    },
+    onDrop: (e) => e.preventDefault(),
+    onDragEnd: async () => {
+      drag.current = null; setDragging(null);
+      const now = latest.current;
+      if (now.join(',') === saved.current) return;
+      busy.current = true;
+      try { await save(now); saved.current = now.join(','); } finally { busy.current = false; }
+    },
+  });
+  return { ids, dragging, props };
+}
+
 const blank = { name: '', tagline: '', client: '', category: '', delivered: '', details: '' };
 
 export default function AdminClient({ projects }) {
@@ -42,6 +77,18 @@ export default function AdminClient({ projects }) {
   const current = editing ? projects.find((p) => p.id === editing) : null;
   const say = (text, err = false) => setMsg({ text, err });
   const set = (k) => (e) => setF((c) => ({ ...c, [k]: e.target.value }));
+  const projSort = useSortable(projects.map((p) => p.id), async (ids) => {
+    try { await api('/api/projects/order', 'POST', { ids }); say('Order saved. Visitors see this order.'); router.refresh(); }
+    catch (er) { say(er.message, true); router.refresh(); }
+  });
+  const photoSort = useSortable(current ? current.images.map((m) => m.id) : [], async (ids) => {
+    try { await api(`/api/projects/${current.id}`, 'POST', { ids }); say('Photo order saved. The first photo is the cover.'); router.refresh(); }
+    catch (er) { say(er.message, true); router.refresh(); }
+  });
+  const videoSort = useSortable(current ? current.videos.map((m) => m.id) : [], async (ids) => {
+    try { await api(`/api/projects/${current.id}`, 'POST', { ids }); say('Video order saved.'); router.refresh(); }
+    catch (er) { say(er.message, true); router.refresh(); }
+  });
   const newPdf = files.find((x) => x.kind === 'pdf');
 
   useEffect(() => () => { files.forEach((x) => x.url && URL.revokeObjectURL(x.url)); }, []); // eslint-disable-line
@@ -154,14 +201,6 @@ export default function AdminClient({ projects }) {
       .then(() => { if (editing === id) reset(); router.refresh(); say('Project deleted.'); })
       .catch((er) => say(er.message, true));
   }
-  async function move(i, dir) {
-    const ids = projects.map((p) => p.id);
-    const j = i + dir;
-    if (j < 0 || j >= ids.length) return;
-    [ids[i], ids[j]] = [ids[j], ids[i]];
-    try { await api('/api/projects/order', 'POST', { ids }); router.refresh(); say('Order saved. This is the order visitors see.'); }
-    catch (er) { say(er.message, true); }
-  }
   async function logout() { await fetch('/api/login', { method: 'DELETE' }); router.refresh(); }
 
   return (
@@ -220,11 +259,11 @@ export default function AdminClient({ projects }) {
 
           {current && current.images.length > 0 && (
             <div>
-              <span className="lbl">Current photos</span>
+              <span className="lbl">Current photos <small className="muted">(drag to rearrange)</small></span>
               <div className="tray">
-                {current.images.map((m, i) => (
-                  <div className="chip" key={m.id}>
-                    <img src={thumb(m.file)} alt="" />
+                {photoSort.ids.map((id) => current.images.find((m) => m.id === id)).filter(Boolean).map((m, i) => (
+                  <div className={`chip sortable${photoSort.dragging === m.id ? ' dragging' : ''}`} key={m.id} {...photoSort.props(m.id)}>
+                    <img src={thumb(m.file)} alt="" draggable={false} />
                     {i === 0 && <span className="badge">Cover</span>}
                     <button type="button" className="x" onClick={() => removeMedia(current.id, m.id)} aria-label="Remove photo">×</button>
                     {i !== 0 && <button type="button" className="mk" onClick={() => makeCover(current.id, m.id)}>Make cover</button>}
@@ -258,8 +297,8 @@ export default function AdminClient({ projects }) {
 
           {(current?.videos.length > 0 || links.length > 0 || files.some((x) => x.kind === 'video')) && (
             <ul className="vlist">
-              {current?.videos.map((v) => (
-                <li className="vitem" key={v.id}><span>{v.name || 'Video file'}</span><span className="tag">File</span>
+              {videoSort.ids.map((id) => current?.videos.find((m) => m.id === id)).filter(Boolean).map((v) => (
+                <li className={`vitem sortable${videoSort.dragging === v.id ? ' dragging' : ''}`} key={v.id} {...videoSort.props(v.id)}><span>{v.name || 'Video file'}</span><span className="tag">File</span>
                   <button type="button" className="x" onClick={() => removeMedia(current.id, v.id)} aria-label="Remove video">×</button></li>
               ))}
               {links.map((u, i) => (
@@ -307,21 +346,19 @@ export default function AdminClient({ projects }) {
 
         <div className="panel">
           <h2>All projects</h2>
-          {projects.length > 1 && <p className="hint">Use ▲ ▼ to arrange the order. The website shows projects in this order.</p>}
+          {projects.length > 1 && <p className="hint">Drag a project up or down to arrange it. The website shows projects in this order.</p>}
           {projects.length === 0 ? (
             <p className="msg">Nothing here yet. Projects you add appear in this list and on the website.</p>
           ) : (
             <div className="manage">
-              {projects.map((p, i) => (
-                <div className="mrow" key={p.id}>
-                  <div className="mthumb">{p.cover ? <img src={thumb(p.cover.file)} alt="" /> : p.name.charAt(0).toUpperCase()}</div>
+              {projSort.ids.map((id) => projects.find((p) => p.id === id)).filter(Boolean).map((p) => (
+                <div className={`mrow sortable${projSort.dragging === p.id ? ' dragging' : ''}`} key={p.id} {...projSort.props(p.id)}>
+                  <div className="mthumb">{p.cover ? <img src={thumb(p.cover.file)} alt="" draggable={false} /> : p.name.charAt(0).toUpperCase()}</div>
                   <div className="mtext">
                     <div className="mname">{p.name}</div>
                     <div className="mono muted">{new Date(p.created_at).getFullYear()} · {p.images.length} photos · {p.videos.length + p.links.length} videos{p.brochure ? ' · PDF' : ''}</div>
                   </div>
                   <div className="mactions">
-                    <button type="button" className="btn small" onClick={() => move(i, -1)} disabled={i === 0} aria-label={`Move ${p.name} up`}>▲</button>
-                    <button type="button" className="btn small" onClick={() => move(i, 1)} disabled={i === projects.length - 1} aria-label={`Move ${p.name} down`}>▼</button>
                     <Link className="btn small" href={`/projects/${p.id}`} target="_blank">View</Link>
                     <button type="button" className="btn small" onClick={() => startEdit(p)}>Edit</button>
                     <button type="button" className={`btn small danger${armed === p.id ? ' armed' : ''}`} onClick={() => deleteProject(p.id)}>{armed === p.id ? 'Confirm delete' : 'Delete'}</button>

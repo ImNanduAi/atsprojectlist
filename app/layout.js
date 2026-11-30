@@ -2,7 +2,7 @@ import '@fontsource-variable/montserrat';
 import '@fontsource-variable/figtree';
 import './globals.css';
 import Link from 'next/link';
-import { COMPANY, SHORT, TAGLINE } from '@/lib/brand';
+import { COMPANY, COMPANY_URL, SHORT, TAGLINE } from '@/lib/brand';
 import ThemeToggle from '@/components/ThemeToggle';
 import Ambient from '@/components/Ambient';
 
@@ -35,6 +35,7 @@ export default function RootLayout({ children }) {
             </Link>
             <nav className="nav" aria-label="Main">
               <Link href="/">Projects</Link>
+              <a href={COMPANY_URL} target="_blank" rel="noopener noreferrer">Company site ↗</a>
               <Link href="/admin">Admin</Link>
               <ThemeToggle />
             </nav>
