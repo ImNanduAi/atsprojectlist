@@ -140,15 +140,11 @@ export default function AdminClient({ projects }) {
     if (busy) return;
     if (!f.name.trim()) return say('Enter a project name.', true);
     setBusy(true); say('Saving…');
-    let id = editing;
     try {
-      const payload = { ...f, features: features.filter((x) => x.t.trim()), links };
-      if (id) await api(`/api/projects/${id}`, 'PUT', payload);
-      else id = (await api('/api/projects', 'POST', payload)).id;
-
+      // 1) send the files straight to storage, 2) save the text and the new files together (one save, one storage write)
       const total = files.reduce((n, x) => n + x.file.size, 0) || 1;
       let before = 0;
-      const failed = [];
+      const failed = [], media = [];
       for (let i = 0; i < files.length; i++) {
         const x = files[i];
         const tick = (loaded) => setProgress({ done: i, total: files.length, pct: Math.min(100, Math.round(((before + loaded) / total) * 100)) });
@@ -162,18 +158,22 @@ export default function AdminClient({ projects }) {
               send(`${base}.${p.ext}`, p.big, p.type),
               send(`${base}_t.${p.ext}`, p.thumb, p.type),
             ]);
-            await api(`/api/projects/${id}/media/commit`, 'POST', { kind: 'image', file: bigR.url, name: x.file.name, size: p.big.size, w: p.w, h: p.h, color: p.color });
+            media.push({ kind: 'image', file: bigR.url, name: x.file.name, size: p.big.size, w: p.w, h: p.h, color: p.color });
           } else if (x.kind === 'video') {
             const r = await send(`media/${mid}.${VID_EXT[x.file.type]}`, x.file, x.file.type, tick, x.file.size > MULTIPART_FROM);
-            await api(`/api/projects/${id}/media/commit`, 'POST', { kind: 'video', file: r.url, name: x.file.name, size: x.file.size });
+            media.push({ kind: 'video', file: r.url, name: x.file.name, size: x.file.size });
           } else {
             const r = await send(`media/${mid}/${safeName(x.file.name)}`, x.file, 'application/pdf', tick, x.file.size > MULTIPART_FROM);
-            await api(`/api/projects/${id}/media/commit`, 'POST', { kind: 'pdf', file: r.url, name: x.file.name, size: x.file.size });
+            media.push({ kind: 'pdf', file: r.url, name: x.file.name, size: x.file.size });
           }
         } catch (er) { failed.push(`${x.file.name}: ${er.message}`); }
         before += x.file.size;
       }
       setProgress(null);
+      say('Saving…');
+      const payload = { ...f, features: features.filter((x) => x.t.trim()), links, media };
+      if (editing) await api(`/api/projects/${editing}`, 'PUT', payload);
+      else await api('/api/projects', 'POST', payload);
       const wasEdit = !!editing;
       reset(); router.refresh();
       if (failed.length) say(`Saved, but ${failed.length} file${failed.length === 1 ? '' : 's'} failed. ${failed.join(' ')}`, true);

@@ -1,23 +1,31 @@
 import { guard } from '@/lib/auth';
 import { fail, safe } from '@/lib/api';
 import { cleanProjectInput, linkItems } from '@/lib/project-input';
+import { checkMedia, addMedia } from '@/lib/media-check';
 import { getRow, updateData, deleteRow, removeFiles, saveOrder } from '@/lib/store';
 
 export const runtime = 'nodejs';
 
+// Saves the text fields, the video links and any newly uploaded media in ONE save.
 export async function PUT(request, { params }) {
   return safe(async () => {
     const denied = await guard(request); if (denied) return denied;
     const { id } = await params;
-    const v = cleanProjectInput(await request.json().catch(() => ({})));
+    const body = await request.json().catch(() => ({}));
+    const v = cleanProjectInput(body);
     if (v.error) return fail(v.error);
+    const m = checkMedia(body.media);
+    if (m.error) return fail(m.error);
     const { links, ...fields } = v;
+    let old = [];
     const out = await updateData(id, (d) => {
       Object.assign(d, fields);
-      d.media = [...(d.media || []).filter((m) => m.kind !== 'link'), ...linkItems(links)];
+      d.media = [...(d.media || []).filter((x) => x.kind !== 'link'), ...linkItems(links)];
+      old = addMedia(d, m.items);
       return d;
     });
     if (!out) return fail('Project not found.', 404);
+    if (old.length) await removeFiles(old);
     return Response.json({ ok: true });
   });
 }
